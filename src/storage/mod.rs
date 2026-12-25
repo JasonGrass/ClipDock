@@ -18,6 +18,12 @@ impl Store {
         fs::create_dir_all(&images)?;
         let db = Connection::open(root.join("history.sqlite3"))?;
         db.execute_batch(include_str!("schema.sql"))?;
+        if !db.column_exists(None, "entries", "notes")? {
+            db.execute(
+                "ALTER TABLE entries ADD COLUMN notes TEXT NOT NULL DEFAULT ''",
+                [],
+            )?;
+        }
         // 上次异常退出可能遗留未提交的图片，只回收由本程序按数字编号创建的文件。
         for entry in fs::read_dir(&images)? {
             let path = entry?.path();
@@ -149,7 +155,7 @@ impl Store {
         Ok(())
     }
     pub fn items(&self, tab: i64) -> Result<Vec<Item>> {
-        let mut stmt=self.db.prepare("SELECT c.id,c.title,c.kind,unixepoch()-e.added,c.thumb FROM entries e
+        let mut stmt=self.db.prepare("SELECT c.id,c.title,c.kind,unixepoch()-e.added,c.thumb,e.notes FROM entries e
             JOIN clips c ON e.clip=c.id JOIN tabs t ON t.id=e.tab WHERE e.tab=?
             ORDER BY CASE WHEN t.recent THEN e.used ELSE 0 END DESC, CASE WHEN e.tab=0 THEN -e.pos ELSE e.pos END")?;
         Ok(stmt
@@ -160,6 +166,7 @@ impl Store {
                     kind: r.get(2)?,
                     age: r.get(3)?,
                     thumb: r.get(4)?,
+                    notes: r.get(5)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?)
@@ -184,6 +191,19 @@ impl Store {
         trim(&tx, &settings)?;
         finish(tx, &self.images)
     }
+    pub fn set_notes(&self, tab: i64, id: i64, notes: &str) -> Result<()> {
+        ensure!(tab != HOME, "只能为自定义页的条目添加备注");
+        let notes = normalize_notes(notes)?;
+        ensure!(
+            self.db.execute(
+                "UPDATE entries SET notes=? WHERE tab=? AND clip=?",
+                params![notes, tab, id],
+            )? == 1,
+            "条目已移除"
+        );
+        Ok(())
+    }
+
     // 相同内容可能被多页共用，只替换本页的引用，保留手动位置和粘贴时间。
     pub fn edit_text(&mut self, tab: i64, id: i64, text: String) -> Result<i64> {
         ensure!(tab != HOME, "最近记录仅可预览");
@@ -247,11 +267,31 @@ impl Store {
     pub fn move_clip(&mut self, id: i64, from: i64, to: i64) -> Result<()> {
         ensure!(to != HOME && from != to, "请选择其他自定义标签页");
         let tx = self.db.transaction()?;
-        ensure!(
-            tx.execute("DELETE FROM entries WHERE tab=? AND clip=?", [from, id])? == 1,
-            "条目已移除"
-        );
-        tx.execute("INSERT OR IGNORE INTO entries(tab,clip,pos) SELECT ?,?,COALESCE(MAX(pos),0)+1 FROM entries WHERE tab=?",[to,id,to])?;
+        let notes: String = tx
+            .query_row(
+                "DELETE FROM entries WHERE tab=? AND clip=? RETURNING notes",
+                [from, id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .context("条目已移除")?;
+        let added = tx.execute(
+            "INSERT OR IGNORE INTO entries(tab,clip,pos,notes)
+             SELECT ?,?,COALESCE(MAX(pos),0)+1,? FROM entries WHERE tab=?",
+            params![to, id, notes, to],
+        )?;
+        if added == 0 && !notes.is_empty() {
+            let existing: String = tx.query_row(
+                "SELECT notes FROM entries WHERE tab=? AND clip=?",
+                [to, id],
+                |r| r.get(0),
+            )?;
+            let merged = normalize_notes(&format!("{existing}\n{notes}"))?;
+            tx.execute(
+                "UPDATE entries SET notes=? WHERE tab=? AND clip=?",
+                params![merged, to, id],
+            )?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -296,6 +336,19 @@ impl Store {
         tx.execute("DELETE FROM entries WHERE tab=0", [])?;
         finish(tx, &self.images)
     }
+}
+
+fn normalize_notes(notes: &str) -> Result<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut lines = Vec::new();
+    for line in notes.lines().map(str::trim).filter(|s| !s.is_empty()) {
+        ensure!(line.chars().count() <= 24, "每条备注最多 24 个字符");
+        ensure!(!line.contains(char::is_control), "备注不能包含控制字符");
+        if seen.insert(line) {
+            lines.push(line);
+        }
+    }
+    Ok(lines.join("\n"))
 }
 
 fn tab_name(name: &str) -> Result<&str> {

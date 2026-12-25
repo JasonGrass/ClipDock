@@ -418,6 +418,7 @@ impl Panel {
                 d.child(img(Arc::new(Image::from_bytes(ImageFormat::Png, buf.clone()))).size_full())
             })
             .when(item.thumb.is_none(), |d| d.child(glyph(icon)));
+        let note_count = item.notes.lines().count();
         let body = div()
             .id(("pick", id as usize))
             .flex()
@@ -445,9 +446,26 @@ impl Panel {
                     .child(div().truncate().child(item.title.clone()))
                     .child(
                         div()
+                            .flex()
+                            .items_center()
+                            .gap(px(5.))
                             .text_size(px(12.))
                             .text_color(rgb(DIM))
-                            .child(item.kind.clone()),
+                            .child(div().flex_none().child(item.kind.clone()))
+                            .children(item.notes.lines().take(3).map(|note| {
+                                div()
+                                    .min_w(px(35.))
+                                    .text_center()
+                                    .truncate()
+                                    .px(px(5.))
+                                    .rounded(px(4.))
+                                    .bg(rgb(if selected { 0xd8e6ff } else { 0xedf3ff }))
+                                    .text_color(rgb(0x345aa5))
+                                    .child(note.to_owned())
+                            }))
+                            .when(note_count > 3, |d| {
+                                d.child(div().flex_none().child(format!("+{}", note_count - 3)))
+                            }),
                     ),
             )
             .when(self.page == 0, |d| {

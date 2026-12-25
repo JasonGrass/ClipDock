@@ -1,6 +1,6 @@
 [package]
 name = "clipdock"
-version = "0.1.8"
+version = "0.1.9"
 repository = "https://github.com/JasonGrass/ClipDock"
 license = "GPL-3.0-only"
 build = "build/build.rs"

@@ -40,6 +40,60 @@ fn capture_only_changes_home_and_preserves_private_flag() -> Result<()> {
 }
 
 #[test]
+fn notes_are_local_and_follow_edits_and_moves() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut db = Store::open(root.path())?;
+    let a = db.add_tab("工作")?;
+    let b = db.add_tab("收藏")?;
+    db.capture(text("原文"))?;
+    let id = ids(&db, HOME)[0];
+    assert!(db.set_notes(HOME, id, "禁止").is_err());
+    db.move_clip(id, HOME, a)?;
+    db.set_notes(a, id, "  模板  \r\n\n周报\n模板")?;
+    assert!(db.set_notes(a, id, &"长".repeat(25)).is_err());
+    assert!(db.set_notes(b, id, "不存在").is_err());
+    db.capture(text("原文"))?;
+    assert!(db.items(HOME)?[0].notes.is_empty());
+    assert!(matches!(db.read(id)?.content, Content::Text(s) if s == "原文"));
+    db.move_clip(id, HOME, a)?;
+    let next = db.edit_text(a, id, "新正文".into())?;
+    db.move_clip(next, a, b)?;
+    drop(db);
+    let mut db = Store::open(root.path())?;
+    assert_eq!(db.items(b)?[0].notes, "模板\n周报");
+    db.capture(text("新正文"))?;
+    db.move_clip(next, HOME, a)?;
+    assert!(db.items(a)?[0].notes.is_empty());
+    db.set_notes(a, next, "周报\n草稿")?;
+    db.move_clip(next, a, b)?;
+    assert_eq!(db.items(b)?[0].notes, "模板\n周报\n草稿");
+    db.set_notes(b, next, "  \n")?;
+    assert!(db.items(b)?[0].notes.is_empty());
+    Ok(())
+}
+
+#[test]
+fn existing_entries_start_with_empty_notes() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut db = Store::open(root.path())?;
+    let tab = db.add_tab("附件")?;
+    db.capture(Clip {
+        content: Content::Files(vec![r"C:\文档.pdf".into()]),
+        private: false,
+    })?;
+    let id = ids(&db, HOME)[0];
+    db.move_clip(id, HOME, tab)?;
+    drop(db);
+    rusqlite::Connection::open(root.path().join("history.sqlite3"))?
+        .execute("ALTER TABLE entries DROP COLUMN notes", [])?;
+    let db = Store::open(root.path())?;
+    assert!(db.items(tab)?[0].notes.is_empty());
+    db.set_notes(tab, id, "归档")?;
+    assert_eq!(db.items(tab)?[0].notes, "归档");
+    Ok(())
+}
+
+#[test]
 fn fixed_order_and_paste_order_survive_restart() -> Result<()> {
     let root = tempfile::tempdir()?;
     let mut db = Store::open(root.path())?;

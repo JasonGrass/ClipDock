@@ -65,9 +65,14 @@ impl Panel {
             Sheet::Text { discard: true, .. } => {
                 ("\u{E7BA}", "放弃修改", "放弃修改", "继续编辑", "")
             }
-            Sheet::Text { editing: true, .. } => {
-                ("\u{E70F}", "编辑文本", "保存", "取消", "Ctrl + S 保存")
-            }
+            Sheet::Text {
+                mode: TextMode::Notes,
+                ..
+            } => ("\u{E8EC}", "条目备注", "保存", "取消", "Ctrl + S 保存"),
+            Sheet::Text {
+                mode: TextMode::Edit,
+                ..
+            } => ("\u{E70F}", "编辑文本", "保存", "取消", "Ctrl + S 保存"),
             Sheet::Text { .. } if self.page > 0 => {
                 ("\u{E890}", "全文预览", "编辑", "关闭", "Ctrl + E 编辑")
             }
@@ -157,24 +162,30 @@ impl Panel {
             Sheet::Settings(p) if !p.clear => body.child(self.preferences(p, cx)),
             Sheet::Text {
                 input,
-                editing,
+                mode,
                 discard: false,
                 ..
-            } => body.child(
-                card()
-                    .flex_1()
-                    .min_h_0()
-                    .py_2()
-                    .line_height(px(23.))
-                    .when(*editing, |d| d.border_color(rgb(0x91affc)))
-                    .child(
-                        Textarea::new(input)
-                            .aria_label(title)
-                            .h(relative(1.))
-                            .appearance(false)
-                            .readonly(!editing),
-                    ),
-            ),
+            } => body
+                .when(*mode == TextMode::Notes, |d| {
+                    d.child(div().truncate().child(self.items[self.selected].title.clone()))
+                        .child(label("每行一条，每条最多 24 个字符。清空后保存可移除备注。"))
+                })
+                .child(
+                    card()
+                        .when(*mode == TextMode::Notes, |d| d.h(px(140.)))
+                        .when(*mode != TextMode::Notes, |d| d.flex_1())
+                        .min_h_0()
+                        .py_2()
+                        .line_height(px(23.))
+                        .when(*mode != TextMode::Preview, |d| d.border_color(rgb(0x91affc)))
+                        .child(
+                            Textarea::new(input)
+                                .aria_label(title)
+                                .h(relative(1.))
+                                .appearance(false)
+                                .readonly(*mode == TextMode::Preview),
+                        ),
+                ),
             Sheet::Image {
                 path,
                 dimensions,
@@ -197,6 +208,10 @@ impl Panel {
                 let (desc, note) = match sheet {
                     Sheet::Name(None, _) => ("标签页名称", "最多 24 个字符。创建后，拖入条目即可收藏。"),
                     Sheet::Name(Some(_), _) => ("标签页名称", "最多 24 个字符，不能与已有标签页重名。"),
+                    Sheet::Text { mode: TextMode::Notes, .. } => (
+                        "备注有未保存的修改。",
+                        "放弃后将保留原备注，无法恢复本次修改。",
+                    ),
                     Sheet::Settings(_) => (
                         "确定要清空“最近”中的全部记录吗？",
                         "此操作无法撤销。自定义标签页中的内容会保留。",
@@ -466,6 +481,14 @@ impl Panel {
         if item.is_text() && self.page > 0 {
             actions.push((7, "\u{E70F}", "编辑文本", "Ctrl + E"));
         }
+        if self.page > 0 {
+            let label = if item.notes.is_empty() {
+                "添加备注"
+            } else {
+                "编辑备注"
+            };
+            actions.push((8, "\u{E8EC}", label, ""));
+        }
         if self.page > 0 && !self.tabs[self.page].recent {
             if self.selected > 0 {
                 actions.push((3, "\u{E74A}", "上移", ""));
@@ -511,6 +534,7 @@ impl Panel {
                             window.focus(&this.focus, cx);
                             let result = match action {
                                 6 | 7 => this.open_preview(action == 7, window, cx),
+                                8 => this.open_notes(window, cx),
                                 _ => this.action(action, cx),
                             };
                             this.report(result, cx)

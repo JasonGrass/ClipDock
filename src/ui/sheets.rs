@@ -12,6 +12,13 @@ pub(super) struct Preferences {
     clear: bool,
 }
 
+#[derive(PartialEq)]
+pub(super) enum TextMode {
+    Preview,
+    Edit,
+    Notes,
+}
+
 pub(super) enum Sheet {
     Name(Option<i64>, Entity<InputState>),
     TabMenu {
@@ -27,7 +34,7 @@ pub(super) enum Sheet {
     Text {
         id: i64,
         input: Entity<TextareaState>,
-        editing: bool,
+        mode: TextMode,
         discard: bool,
     },
     Image {
@@ -49,6 +56,10 @@ impl Sheet {
         matches!(
             self,
             Self::Name(..)
+                | Self::Text {
+                    mode: TextMode::Notes,
+                    ..
+                }
                 | Self::TabMenu { .. }
                 | Self::DeleteTab { .. }
                 | Self::Menu
@@ -106,6 +117,23 @@ impl Panel {
         cx.notify();
     }
 
+    fn open_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<()> {
+        let item = self.items.get(self.selected).context("条目已移除")?;
+        let input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("例如：工作用\n周报模板")
+                .default_value(item.notes.clone())
+        });
+        input.update(cx, |s, cx| s.focus(window, cx));
+        self.sheet = Some(Sheet::Text {
+            id: item.id,
+            input,
+            mode: TextMode::Notes,
+            discard: false,
+        });
+        Ok(())
+    }
+
     pub(super) fn open_preview(
         &mut self,
         editing: bool,
@@ -138,7 +166,11 @@ impl Panel {
                     Sheet::Text {
                         id,
                         input,
-                        editing,
+                        mode: if editing {
+                            TextMode::Edit
+                        } else {
+                            TextMode::Preview
+                        },
                         discard: false,
                     }
                 }
@@ -195,17 +227,21 @@ impl Panel {
             Some(Sheet::Text {
                 id,
                 input,
-                editing: true,
+                mode,
                 discard,
-            }) => {
+            }) if *mode != TextMode::Preview => {
                 if *discard {
                     *discard = false;
                     input.update(cx, |s, cx| s.focus(window, cx));
                     return Ok(());
                 }
-                if let Content::Text(old) = self.store.read(*id)?.content
-                    && input.read(cx).value().as_str() != old
-                {
+                let value = input.read(cx).value();
+                let changed = if *mode == TextMode::Notes {
+                    value.as_str() != self.items[self.selected].notes
+                } else {
+                    matches!(self.store.read(*id)?.content, Content::Text(old) if value.as_str() != old)
+                };
+                if changed {
                     *discard = true;
                     self.notice.clear();
                     window.focus(&self.focus, cx);
@@ -271,15 +307,23 @@ impl Panel {
                 self.configure(settings)?;
             }
             Some(Sheet::Text { discard: true, .. }) => {}
-            Some(Sheet::Text { input, editing, .. }) if !*editing && tab != HOME => {
-                *editing = true;
+            Some(Sheet::Text { input, mode, .. }) if *mode == TextMode::Preview && tab != HOME => {
+                *mode = TextMode::Edit;
                 input.update(cx, |s, cx| s.focus(window, cx));
                 return Ok(());
             }
             Some(Sheet::Text {
                 id,
                 input,
-                editing: true,
+                mode: TextMode::Notes,
+                ..
+            }) => {
+                self.store.set_notes(tab, *id, &input.read(cx).value())?;
+            }
+            Some(Sheet::Text {
+                id,
+                input,
+                mode: TextMode::Edit,
                 ..
             }) => {
                 let next = self
@@ -305,15 +349,19 @@ impl Panel {
             (Some(Sheet::Name(..)), "enter") => self.submit(window, cx),
             (
                 Some(Sheet::Text {
-                    editing: true,
+                    mode: TextMode::Edit | TextMode::Notes,
                     discard: false,
                     ..
                 }),
                 "s",
             ) if control => self.submit(window, cx),
-            (Some(Sheet::Text { editing: false, .. }), "e") if control && self.page > 0 => {
-                self.submit(window, cx)
-            }
+            (
+                Some(Sheet::Text {
+                    mode: TextMode::Preview,
+                    ..
+                }),
+                "e",
+            ) if control && self.page > 0 => self.submit(window, cx),
             _ => return,
         };
         cx.stop_propagation();

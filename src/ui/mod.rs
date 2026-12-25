@@ -2,7 +2,7 @@ mod sheets;
 mod view;
 use gpui::AppContext;
 use gpui_component::{Theme, ThemeMode};
-use sheets::Sheet;
+use sheets::{Sheet, TextMode};
 
 use crate::{
     history::*,
@@ -258,7 +258,12 @@ impl Panel {
                 };
                 if !matches!(
                     self.sheet,
-                    Some(Sheet::Text { editing: true, .. } | Sheet::Name(..))
+                    Some(
+                        Sheet::Text {
+                            mode: TextMode::Edit | TextMode::Notes,
+                            ..
+                        } | Sheet::Name(..)
+                    )
                 ) {
                     self.dismiss_sheet(cx);
                     self.change_tab(0)?;

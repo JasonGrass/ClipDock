@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS entries (
     clip INTEGER NOT NULL REFERENCES clips(id),
     pos INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0,
     added INTEGER NOT NULL DEFAULT (unixepoch()),
+    notes TEXT NOT NULL DEFAULT '',
     PRIMARY KEY(tab,clip)
 );
 CREATE INDEX IF NOT EXISTS positions ON entries(tab,pos);

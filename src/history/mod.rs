@@ -40,6 +40,7 @@ pub struct Item {
     pub id: i64,
     pub title: String,
     pub kind: String,
+    pub notes: String,
     pub age: i64,
     pub thumb: Option<Vec<u8>>,
 }
